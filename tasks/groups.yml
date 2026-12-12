@@ -1,0 +1,63 @@
+---
+- name: Initialize Unix group plan
+  set_fact:
+    users_group_plan: {}
+
+- name: Add explicitly managed groups
+  set_fact:
+    users_group_plan: "{{ users_group_plan | combine({item.name: item}) }}"
+  loop: "{{ users_groups }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Add configured primary groups
+  include_tasks: group_for_user.yml
+  loop: "{{ users_plan }}"
+  loop_control:
+    loop_var: user
+    label: "{{ user.name }}"
+  when:
+    - user._state == 'present'
+    - user.group is defined or user.gid is defined
+
+# Only add groups requested by active accounts using add_group. Never
+# overwrite an explicit group definition or change an existing group's GID.
+- name: Plan creation of missing supplementary groups
+  set_fact:
+    users_group_plan: "{{ users_group_plan | combine({item: {'name': item}}) }}"
+  vars:
+    users_requested_new_groups: >-
+      {{ users_plan | selectattr('_state', 'equalto', 'present')
+         | selectattr('groups', 'defined') | map(attribute='groups')
+         | flatten | unique(case_sensitive=true) | list }}
+  loop: "{{ users_requested_new_groups }}"
+  when:
+    - users_missing_group_policy == 'add_group'
+    - item not in users_initial_groups.ansible_facts.getent_group
+    - item not in users_group_plan
+
+- name: Reject duplicate configured group IDs
+  assert:
+    that:
+      - users_planned_gids | length == (users_planned_gids | unique | list | length)
+    fail_msg: "Different managed groups cannot have the same GID"
+  vars:
+    users_planned_gids: "{{ users_group_plan.values() | selectattr('gid', 'defined') | map(attribute='gid') | list }}"
+
+- name: Reject duplicate configured user IDs
+  assert:
+    that:
+      - users_planned_uids | length == (users_planned_uids | unique | list | length)
+    fail_msg: "Different managed users cannot have the same UID"
+  vars:
+    users_planned_uids: "{{ users_plan | selectattr('_state', 'equalto', 'present') | selectattr('uid', 'defined') | map(attribute='uid') | list }}"
+
+- name: Ensure managed Unix groups exist
+  group:
+    name: "{{ item.key }}"
+    gid: "{{ item.value.gid | default(omit) }}"
+    system: "{{ item.value.system | default(omit) }}"
+    state: present
+  loop: "{{ users_group_plan | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"

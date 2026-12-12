@@ -1,0 +1,10 @@
+---
+- hosts: localhost
+  gather_facts: true
+  vars:
+    users:
+      - name: root
+        state: locked
+        all_hosts: true
+  roles:
+    - ansible_roles_users

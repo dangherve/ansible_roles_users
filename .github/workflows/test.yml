@@ -1,0 +1,16 @@
+---
+name: Users role integration tests
+on: [push, pull_request]
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run integration tests in disposable Debian container
+        run: |
+          docker run --rm -v "$PWD:/role:ro" python:3.12-slim-bookworm sh -ec '
+            apt-get update && apt-get install -y sudo openssh-client passwd
+            pip install "ansible-core>=2.19,<2.21"
+            ansible-galaxy collection install -r /role/requirements.yml
+            USERS_TEST_DISPOSABLE=1 bash /role/tests/run.sh
+          '

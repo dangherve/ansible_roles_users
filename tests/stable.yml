@@ -1,0 +1,81 @@
+---
+- name: Apply stable configuration (repeat to verify idempotence)
+  hosts: localhost
+  gather_facts: true
+  collections: [ansible.posix]
+  vars:
+    users_missing_group_policy: skip_group
+    users_groups:
+      - name: ar_users_media
+        gid: 28101
+    users_ssh_key_groups:
+      personal: [desktop.pub, desktop.pub]
+      backup:
+        - key: backup.pub
+          options: [restrict, 'from="127.0.0.1"']
+    users:
+      - name: ar_users_test
+        state: present
+        all_hosts: true
+        uid: 28100
+        gid: 28100
+        groups: [ar_users_media, ar_users_missing_group]
+        append_groups: false
+        home: /tmp/ar_users_test
+        sudo: true
+        sudo_nopasswd: true
+        ssh_key_groups: [personal, backup]
+      - name: ar_users_legacy
+        enabled: true
+        ansible_groups: [role_test]
+        groups: [ar_users_missing_group]
+      - name: ar_users_service
+        state: present
+        all_hosts: true
+        system: true
+        home: /tmp/ar_users_service
+      - name: ar_users_unmatched
+        enabled: true
+        ansible_groups: [not_a_real_group]
+      - name: ar_users_ignored
+        state: ignore
+        all_hosts: true
+  roles:
+    - ansible_roles_users
+
+- name: Apply global skip_user policy
+  hosts: localhost
+  gather_facts: true
+  vars:
+    users_missing_group_policy: skip_user
+    users_groups:
+      - name: ar_users_media
+        gid: 28101
+    users:
+      - name: ar_users_group_skip
+        state: present
+        all_hosts: true
+        group: ar_users_skip_primary
+        groups: [ar_users_skip_missing]
+        authorized_keys: [missing.pub]
+      - name: ar_users_group_declared
+        state: present
+        all_hosts: true
+        groups: [ar_users_media]
+        authorized_keys: []
+  roles:
+    - ansible_roles_users
+
+- name: Apply global add_group policy
+  hosts: localhost
+  gather_facts: true
+  vars:
+    users_missing_group_policy: add_group
+    users:
+      - name: ar_users_group_add
+        state: present
+        all_hosts: true
+        groups: [ar_users_add_group, ar_users_media]
+        authorized_keys: []
+  roles:
+    - ansible_roles_users

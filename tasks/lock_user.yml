@@ -1,0 +1,21 @@
+---
+- name: Read account to lock
+  include_tasks: account_info.yml
+
+- name: Revoke managed SSH keys
+  include_tasks: ssh_keys.yml
+  when: users_account | length > 0
+
+- name: Remove role-managed sudo rule
+  include_tasks: sudo.yml
+
+# Expiration blocks normal PAM account checks without changing the password hash.
+# A missing account is not created. Existing sessions are not terminated.
+- name: Expire existing account and disable interactive shell
+  user:
+    name: "{{ user.name }}"
+    state: present
+    expires: 172800
+    shell: "{{ users_locked_shell }}"
+    create_home: false
+  when: users_account | length > 0

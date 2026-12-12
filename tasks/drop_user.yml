@@ -1,37 +1,43 @@
 ---
+- name: Read account to remove
+  include_tasks: account_info.yml
 
-- name: "Test if user exists"
-  command: "id -u {{ user['name'] }}"
-  register: id
-  failed_when: False
-  changed_when: False
+- name: Validate home before explicit removal
+  assert:
+    that:
+      - users_account[4] not in ['/', '/root', '/home', '/etc', '/var', '/usr', '/tmp', '/nonexistent']
+      - users_account[4].startswith('/')
+    fail_msg: "Refusing to remove an unsafe home directory for {{ user.name }}"
+  when:
+    - users_account | length > 0
+    - user.remove_home | default(false)
 
-- name: "Remove ssh key for user"
-  authorized_key:
-      key: "{{ lookup('file', 'public_keys/' + item) }}"
-      user: "{{ user['name'] }}"
-      state: absent
-  with_items: "{{ user | authorized_keys }}"
-  when: id.rc == 0
-  tags:
-    - users
+- name: Check ownership of home before explicit removal
+  stat:
+    path: "{{ users_account[4] }}"
+    follow: false
+  register: users_remove_home_info
+  when:
+    - users_account | length > 0
+    - user.remove_home | default(false)
 
-- name: "Remove ssh key(s) for root"
-  authorized_key:
-    user: root
-    key: "{{ lookup('file', 'public_keys/' + user['name'] + '.pub') }}"
+- name: Reject unsafe or differently owned home directory
+  assert:
+    that:
+      - users_remove_home_info.stat.isdir | default(false)
+      - users_remove_home_info.stat.uid | int == users_account[1] | int
+    fail_msg: "Refusing to remove a symlink, non-directory or differently owned home"
+  when: (users_remove_home_info.stat | default({})).exists | default(false)
+
+- name: Remove managed SSH keys from preserved home
+  include_tasks: ssh_keys.yml
+  when: users_account | length > 0
+
+- name: Remove role-owned sudo rule
+  include_tasks: sudo.yml
+
+- name: Remove Unix account
+  user:
+    name: "{{ user.name }}"
     state: absent
-    path: "{{ item }}"
-  with_items:
-    - /root/.ssh/authorized_keys
-    - /root/.ssh/authorized_keys2
-    - /root/.ssh/authorized_keys_chef
-  ignore_errors: yes
-  tags:
-    - users
-
-- name: "Remove unix user"
-  user: name={{ user['name'] }} state=absent
-  tags:
-    - users
-
+    remove: "{{ user.remove_home | default(false) }}"

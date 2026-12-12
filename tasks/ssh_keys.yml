@@ -1,0 +1,82 @@
+---
+# getent passwd values: password, uid, gid, gecos, home, shell.
+- name: Check actual home directory
+  stat:
+    path: "{{ users_account[4] }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: users_home_info
+
+- name: Reject unsafe home directory before installing keys
+  assert:
+    that:
+      - users_account[4].startswith('/')
+      - users_account[4] != '/'
+      - users_home_info.stat.isdir | default(false)
+      - users_home_info.stat.uid | int == users_account[1] | int
+    fail_msg: "Cannot install keys in a missing, symlinked or differently owned home for {{ user.name }}"
+  when: user._keys | length > 0
+
+- name: Check SSH directory without following symlinks
+  stat:
+    path: "{{ users_account[4] }}/.ssh"
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: users_ssh_dir
+  when: users_home_info.stat.isdir | default(false)
+
+- name: Reject an unsafe existing SSH directory
+  assert:
+    that:
+      - users_account[4] != '/'
+      - users_home_info.stat.uid | int == users_account[1] | int
+      - users_ssh_dir.stat.isdir | default(false)
+    fail_msg: "Unsafe SSH directory for {{ user.name }}; inspect it manually"
+  when: (users_ssh_dir.stat | default({})).exists | default(false)
+
+- name: Check managed authorized_keys file
+  stat:
+    path: "{{ users_account[4] }}/.ssh/authorized_keys"
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: users_key_file
+  when: (users_ssh_dir.stat | default({})).isdir | default(false)
+
+- name: Reject unexpected authorized_keys file types
+  assert:
+    that:
+      - users_key_file.stat.isreg | default(false)
+      - users_key_file.stat.nlink | default(1) == 1
+    fail_msg: "Expected an ordinary authorized_keys file for {{ user.name }}"
+  when: (users_key_file.stat | default({})).exists | default(false)
+
+
+- name: Debug resolved SSH keys
+  debug:
+    msg:
+      user: "{{ user.name }}"
+      home: "{{ users_account[4] }}"
+      key_count: "{{ user._keys | length }}"
+
+# All key lines (including individual options) in one call: exclusive is not loop-aware.
+- name: Synchronize SSH keys exclusively
+  authorized_key:
+    user: "{{ user.name }}"
+    key: "{{ user._keys | join('\n') }}"
+    state: present
+    exclusive: true
+  when: user._keys | length > 0
+
+- name: Remove managed key file if no keys are configured
+  file:
+    path: "{{ users_account[4] }}/.ssh/authorized_keys"
+    state: absent
+  when:
+    - user._keys | length == 0
+    - (users_key_file.stat | default({})).isreg | default(false)

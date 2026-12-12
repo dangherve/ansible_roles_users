@@ -1,16 +1,85 @@
 ---
+# Read groups after explicitly managed groups have been created.
+- name: Read existing Unix groups
+  getent:
+    database: group
+  register: users_existing_groups
 
-- name: "Add unix users {{ user['name'] }}"
+- name: Select available supplementary groups
+  set_fact:
+    users_effective_groups: "{{ user.groups | default([]) | select('in', users_available_groups) | unique(case_sensitive=true) | list }}"
+    users_skipped_groups: "{{ user.groups | default([]) | difference(users_available_groups) | sort }}"
+  vars:
+    users_available_groups: >-
+      {{ (users_existing_groups.ansible_facts.getent_group.keys() | list)
+         + ((users_group_plan.keys() | list) if ansible_check_mode else []) }}
+
+- name: Require planned supplementary groups for non-skipping policies
+  assert:
+    that:
+      - users_skipped_groups | length == 0
+    fail_msg: "{{ user.name }}: planned groups are no longer available: {{ users_skipped_groups | join(', ') }}"
+  when: users_missing_group_policy != 'skip_group'
+
+- name: Report missing supplementary groups
+  debug:
+    msg: "{{ user.name }}: skipping unavailable supplementary groups {{ users_skipped_groups | join(', ') }}"
+  when: users_skipped_groups | length > 0
+
+# A dry run cannot create a group; skip dependent operations only for
+# planned groups, not for unknown supplementary groups.
+- name: Check whether required groups exist during dry run
+  set_fact:
+    users_missing_check_groups: >-
+      {{ (users_effective_groups + users_explicit_primary_group)
+         | difference(users_existing_groups.ansible_facts.getent_group.keys() | list) }}
+  vars:
+    users_explicit_primary_group: >-
+      {{ [user.group | default(user.name)]
+         if (user.group is defined or user.gid is defined) else [] }}
+
+- name: Configure Unix account
   user:
-    name: "{{ user['name'] }}"
-    shell: "{{ user['shell']| default('/bin/bash')}}"
-  tags:
-    - users
+    name: "{{ user.name }}"
+    state: present
+    uid: "{{ user.uid | default(omit) }}"
+    group: "{{ user.group | default(user.name if user.gid is defined else omit) }}"
+    groups: "{{ users_effective_groups if users_manage_memberships else omit }}"
+    append: "{{ (user.append_groups | default(true)) if users_manage_memberships else omit }}"
+    shell: "{{ user.shell | default(users_locked_shell if (user.system | default(false)) else users_default_shell) }}"
+    system: "{{ user.system | default(omit) }}"
+    home: "{{ user.home | default(omit) }}"
+    create_home: "{{ user.create_home | default(not (user.system | default(false))) }}"
+    move_home: "{{ user.move_home | default(false) }}"
+    # Password management is intentionally omitted; existing hashes are preserved.
+    # Explicit state: present re-enables an expired/locked account. Legacy enabled
+    # leaves existing expiry settings alone to preserve the former behaviour.
+    expires: "{{ -1 if user.state is defined else omit }}"
+  vars:
+    # In append mode an empty effective list means no membership changes.
+    # In replacement mode an empty list intentionally clears memberships.
+    users_manage_memberships: >-
+      {{ user.groups is defined
+         and (users_effective_groups | length > 0 or not (user.append_groups | default(true))) }}
+  register: users_account_change
+  when: not ansible_check_mode or users_missing_check_groups | length == 0
 
-- name: "Add ssh_key keys for user  {{ user['name'] }}"
-  authorized_key:
-    key: "{{ lookup('file', 'ssh_key/'+ user['sshKeyGroup'] |default() + item) }}"
-    user: "{{ user['name'] }}"
-  with_items: "{{ user | authorized_keys }}"
-  tags:
-    - users
+- name: Report a dry-run dependency
+  debug:
+    msg: "{{ user.name }} would be configured after creating groups {{ users_missing_check_groups }}; dependent changes are not simulated."
+  when: ansible_check_mode and users_missing_check_groups | length > 0
+
+- name: Read account after configuration
+  include_tasks: account_info.yml
+
+# During --check, a new account or a changed home/UID does not yet exist.
+- name: Synchronize keys in the actual account home
+  include_tasks: ssh_keys.yml
+  when:
+    - users_account | length > 0
+    - not ansible_check_mode or not (users_account_change.changed | default(false))
+    - not ansible_check_mode or users_missing_check_groups | length == 0
+
+- name: Configure role-managed sudo rule
+  include_tasks: sudo.yml
+  when: user.sudo is defined

@@ -1,0 +1,65 @@
+---
+- name: Check effective user ID
+  command: id -u
+  register: users_current_uid
+  changed_when: false
+  check_mode: false
+
+- name: Require root privileges
+  assert:
+    that:
+      - users_current_uid.stdout == '0'
+    fail_msg: "This role requires a direct root connection to the target."
+    quiet: true
+
+- name: Validate configuration containers
+  assert:
+    that:
+      - users is sequence and users is not string and users is not mapping
+      - users_groups is sequence and users_groups is not string and users_groups is not mapping
+      - users_ssh_key_groups is mapping
+      - users_missing_group_policy in ['skip_group', 'skip_user', 'add_group']
+      - users_protected_accounts is sequence and users_protected_accounts is not string and users_protected_accounts is not mapping
+      - users_default_shell is string and users_default_shell.startswith('/')
+      - users_locked_shell is string and users_locked_shell.startswith('/')
+
+- name: Validate user names
+  assert:
+    that:
+      - item is mapping
+      - item.name is defined and item.name is string and item.name is match('^[A-Za-z_][A-Za-z0-9_-]*$')
+    fail_msg: "Invalid user definition (expected a Unix login name)"
+  loop: "{{ users }}"
+  loop_control:
+    label: "{{ item.name | default('invalid user') }}"
+
+- name: Reject duplicate user definitions
+  assert:
+    that:
+      - users | map(attribute='name') | list | length == (users | map(attribute='name') | unique(case_sensitive=true) | list | length)
+
+- name: Validate configured Unix group definitions
+  assert:
+    that:
+      - item is mapping
+      - item.name is defined and item.name is string and item.name is match('^[A-Za-z_][A-Za-z0-9_-]*$')
+      - item.gid is not defined or (item.gid is integer and item.gid >= 0)
+      - item.system is not defined or item.system is boolean
+    fail_msg: "Invalid Unix group definition"
+  loop: "{{ users_groups }}"
+  loop_control:
+    label: "{{ item.name | default('invalid group') }}"
+
+- name: Reject duplicate Unix group names
+  assert:
+    that:
+      - users_groups | map(attribute='name') | list | length == (users_groups | map(attribute='name') | unique(case_sensitive=true) | list | length)
+
+- name: Validate named SSH key groups
+  assert:
+    that:
+      - item.value is sequence and item.value is not string and item.value is not mapping
+    fail_msg: "SSH key group {{ item.key }} must contain a list"
+  loop: "{{ users_ssh_key_groups | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"

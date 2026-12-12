@@ -1,0 +1,333 @@
+---
+- name: Verify and exercise account lifecycle
+  hosts: localhost
+  gather_facts: true
+  collections: [ansible.posix]
+  tasks:
+    - name: Read configured accounts and groups
+      getent:
+        database: passwd
+    - name: Verify selected accounts, IDs, shell and ignored accounts
+      assert:
+        that:
+          - ansible_facts.getent_passwd.ar_users_test[1] | int == 28100
+          - ansible_facts.getent_passwd.ar_users_test[2] | int == 28100
+          - ansible_facts.getent_passwd.ar_users_test[4] == '/tmp/ar_users_test'
+          - ansible_facts.getent_passwd.ar_users_service[5] == '/usr/sbin/nologin'
+          - ansible_facts.getent_passwd.ar_users_legacy is defined
+          - ansible_facts.getent_passwd.ar_users_unmatched is not defined
+          - ansible_facts.getent_passwd.ar_users_ignored is not defined
+          - ansible_facts.getent_passwd.ar_users_group_skip is not defined
+          - ansible_facts.getent_passwd.ar_users_group_add is defined
+          - ansible_facts.getent_passwd.ar_users_group_declared is defined
+    - name: Verify optional username key is installed when present
+      slurp:
+        src: /home/ar_users_legacy/.ssh/authorized_keys
+      register: test_implicit_keys
+    - assert:
+        that: (test_implicit_keys.content | b64decode | trim) == (lookup('file', 'ssh_key/ar_users_legacy.pub') | trim)
+    - name: Explicit empty list disables optional username key
+      include_role:
+        name: ansible_roles_users
+      vars:
+        users:
+          - name: ar_users_legacy
+            enabled: true
+            all_hosts: true
+            authorized_keys: []
+    - stat:
+        path: /home/ar_users_legacy/.ssh/authorized_keys
+      register: test_disabled_username_key
+    - assert:
+        that: not test_disabled_username_key.stat.exists
+    - name: Verify skipped primary group was not created and added group exists
+      getent:
+        database: group
+    - assert:
+        that:
+          - ansible_facts.getent_group.ar_users_skip_primary is not defined
+          - ansible_facts.getent_group.ar_users_skip_missing is not defined
+          - ansible_facts.getent_group.ar_users_add_group is defined
+    - name: Verify auto-created supplementary group membership
+      command: id -Gn ar_users_group_add
+      register: test_added_groups
+      changed_when: false
+    - assert:
+        that:
+          - "'ar_users_add_group' in test_added_groups.stdout.split()"
+          - "'ar_users_media' in test_added_groups.stdout.split()"
+    - name: Verify group membership
+      command: id -Gn ar_users_test
+      register: test_groups
+      changed_when: false
+    - assert:
+        that:
+          - "'ar_users_media' in test_groups.stdout.split()"
+          - "'ar_users_missing_group' not in test_groups.stdout.split()"
+    - name: Verify missing supplementary group was not created
+      getent:
+        database: group
+        key: ar_users_missing_group
+        fail_key: false
+    - assert:
+        that: ansible_facts.getent_group.ar_users_missing_group is none
+    - name: Read installed SSH keys
+      slurp:
+        src: /tmp/ar_users_test/.ssh/authorized_keys
+      register: test_keys
+    - assert:
+        that:
+          - (test_keys.content | b64decode).splitlines() | length == 2
+          - "'restrict' in (test_keys.content | b64decode)"
+          - "'from=\"127.0.0.1\"' in (test_keys.content | b64decode)"
+    - name: Verify sudo rule
+      command: sudo -l -U ar_users_test
+      register: test_sudo
+      changed_when: false
+    - assert:
+        that: "'NOPASSWD' in test_sudo.stdout"
+    - name: Check service home was not created
+      stat:
+        path: /tmp/ar_users_service
+      register: test_service_home
+    - assert:
+        that: not test_service_home.stat.exists
+    - name: Record existing account and key file before testing skip_user
+      getent:
+        database: passwd
+        key: ar_users_test
+      register: test_before_skip
+    - name: Use global skip_user policy for existing account
+      include_role:
+        name: ansible_roles_users
+      vars:
+        users_missing_group_policy: skip_user
+        users:
+          - name: ar_users_test
+            state: present
+            all_hosts: true
+            shell: /usr/sbin/nologin
+            group: ar_users_skip_primary
+            groups: [ar_users_skip_missing]
+            authorized_keys: [missing.pub]
+            sudo: false
+    - name: Check existing account is unchanged
+      getent:
+        database: passwd
+        key: ar_users_test
+      register: test_after_skip
+    - name: Check existing SSH file is unchanged
+      slurp:
+        src: /tmp/ar_users_test/.ssh/authorized_keys
+      register: test_after_skip_keys
+    - name: Check existing sudo file was preserved
+      stat:
+        path: /etc/sudoers.d/ansible-users-ar_users_test
+      register: test_after_skip_sudo
+    - assert:
+        that:
+          - test_before_skip.ansible_facts.getent_passwd == test_after_skip.ansible_facts.getent_passwd
+          - test_after_skip_keys.content == test_keys.content
+          - test_after_skip_sudo.stat.exists
+    - name: Verify append mode with only unavailable groups preserves memberships
+      include_role:
+        name: ansible_roles_users
+      vars:
+        users:
+          - name: ar_users_test
+            enabled: true
+            all_hosts: true
+            groups: [ar_users_missing_group]
+            authorized_keys: [desktop.pub]
+    - name: Read group membership after filtering missing groups
+      command: id -Gn ar_users_test
+      register: test_groups
+      changed_when: false
+    - assert:
+        that: "'ar_users_media' in test_groups.stdout.split()"
+    - name: Verify replacement mode with only unavailable groups clears supplementary memberships
+      include_role:
+        name: ansible_roles_users
+      vars:
+        users:
+          - name: ar_users_test
+            enabled: true
+            all_hosts: true
+            groups: [ar_users_missing_group]
+            append_groups: false
+            authorized_keys: [desktop.pub]
+    - name: Read group membership after replacement
+      command: id -Gn ar_users_test
+      register: test_groups
+      changed_when: false
+    - assert:
+        that:
+          - "'ar_users_media' not in test_groups.stdout.split()"
+          - "'ar_users_test' in test_groups.stdout.split()"
+    - name: Record existing password hash before account updates
+      getent:
+        database: shadow
+        key: ar_users_test
+      register: test_password_before
+      no_log: true
+    - name: Add manual key to test revocation
+      authorized_key:
+        user: ar_users_test
+        key: "{{ lookup('file', 'ssh_key/extra.pub') }}"
+    - name: Synchronize only desktop key and remove sudo rule
+      include_role:
+        name: ansible_roles_users
+      vars:
+        users:
+          - name: ar_users_test
+            enabled: true
+            all_hosts: true
+            authorized_keys: [desktop.pub]
+            sudo: false
+    - slurp:
+        src: /tmp/ar_users_test/.ssh/authorized_keys
+      register: test_keys
+    - assert:
+        that: (test_keys.content | b64decode | trim) == (lookup('file', 'ssh_key/desktop.pub') | trim)
+    - stat:
+        path: /etc/sudoers.d/ansible-users-ar_users_test
+      register: test_sudo_file
+    - assert:
+        that: not test_sudo_file.stat.exists
+    - name: Verify password remains unchanged after updating existing account
+      getent:
+        database: shadow
+        key: ar_users_test
+      register: test_password_after
+      no_log: true
+    - assert:
+        that:
+          - test_password_after.ansible_facts.getent_shadow.ar_users_test[0] == test_password_before.ansible_facts.getent_shadow.ar_users_test[0]
+      no_log: true
+    - name: Lock account
+      include_role:
+        name: ansible_roles_users
+      vars:
+        users_missing_group_policy: skip_user
+        users:
+          - name: ar_users_test
+            state: locked
+            all_hosts: true
+            groups: [ar_users_skip_missing]
+    - getent:
+        database: passwd
+        key: ar_users_test
+    - assert:
+        that: ansible_facts.getent_passwd.ar_users_test[5] == '/usr/sbin/nologin'
+    - getent:
+        database: shadow
+        key: ar_users_test
+    - assert:
+        that:
+          - ansible_facts.getent_shadow.ar_users_test[6] | int == 2
+          - ansible_facts.getent_shadow.ar_users_test[0] == test_password_before.ansible_facts.getent_shadow.ar_users_test[0]
+      no_log: true
+    - stat:
+        path: /tmp/ar_users_test/.ssh/authorized_keys
+      register: test_keys_stat
+    - assert:
+        that: not test_keys_stat.stat.exists
+    - name: Unlock and restore access
+      include_role:
+        name: ansible_roles_users
+      vars:
+        users:
+          - name: ar_users_test
+            state: present
+            all_hosts: true
+            authorized_keys: [desktop.pub]
+    - getent:
+        database: passwd
+        key: ar_users_test
+    - assert:
+        that: ansible_facts.getent_passwd.ar_users_test[5] == '/bin/bash'
+    - getent:
+        database: shadow
+        key: ar_users_test
+    - assert:
+        that:
+          - ansible_facts.getent_shadow.ar_users_test[6] == ''
+          - ansible_facts.getent_shadow.ar_users_test[0] == test_password_before.ansible_facts.getent_shadow.ar_users_test[0]
+      no_log: true
+    - name: Explicit empty key list clears file without deleting account
+      include_role:
+        name: ansible_roles_users
+      vars:
+        users:
+          - name: ar_users_test
+            enabled: true
+            all_hosts: true
+            authorized_keys: []
+    - stat:
+        path: /tmp/ar_users_test/.ssh/authorized_keys
+      register: test_keys_stat
+    - assert:
+        that: not test_keys_stat.stat.exists
+    - name: Restore an explicit key before testing omitted keys
+      include_role:
+        name: ansible_roles_users
+      vars:
+        users:
+          - name: ar_users_test
+            enabled: true
+            all_hosts: true
+            authorized_keys: [desktop.pub]
+    - name: Omitted keys with no optional username file remove the managed key file
+      include_role:
+        name: ansible_roles_users
+      vars:
+        users:
+          - name: ar_users_test
+            enabled: true
+            all_hosts: true
+    - stat:
+        path: /tmp/ar_users_test/.ssh/authorized_keys
+      register: test_omitted_keys
+    - assert:
+        that: not test_omitted_keys.stat.exists
+    - name: Create a file in home to verify preservation
+      copy:
+        dest: /tmp/ar_users_test/keep
+        content: keep
+        owner: ar_users_test
+        mode: '0600'
+    - name: Delete only explicitly disabled user
+      include_role:
+        name: ansible_roles_users
+      vars:
+        users_missing_group_policy: skip_user
+        users:
+          - name: ar_users_test
+            enabled: false
+            all_hosts: true
+            groups: [ar_users_skip_missing]
+          - name: ar_users_legacy
+            state: absent
+            all_hosts: true
+            remove_home: true
+    - getent:
+        database: passwd
+        key: ar_users_test
+        fail_key: false
+    - assert:
+        that: ansible_facts.getent_passwd.ar_users_test is none
+    - stat:
+        path: /tmp/ar_users_test/keep
+      register: test_keep
+    - assert:
+        that: test_keep.stat.exists
+    - stat:
+        path: /home/ar_users_legacy
+      register: test_removed_home
+    - assert:
+        that: not test_removed_home.stat.exists
+    - getent:
+        database: passwd
+        key: ar_users_service
+    - assert:
+        that: ansible_facts.getent_passwd.ar_users_service is not none

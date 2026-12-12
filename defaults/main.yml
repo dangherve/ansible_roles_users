@@ -1,14 +1,82 @@
 ---
-# managed users
-users:
-  - name: sample
-    enabled: true
-    root: true
-    ansible_groups:
-        - sample
-    authorized_keys:
-        - key
+# Empty defaults: no accounts or groups are changed.
+users: []
+users_groups: []
+users_ssh_key_groups: {}
 
+# Missing supplementary Unix group policy (applies to all users on this host):
+# skip_group: ignore unavailable groups and still manage the account (default).
+# skip_user:  leave the entire account untouched if any group is unavailable.
+# add_group:  create unavailable supplementary groups with OS-assigned GIDs.
+users_missing_group_policy: skip_group
+users_protected_accounts:
+  - root
+  - nobody
+users_default_shell: /bin/bash
+users_locked_shell: /usr/sbin/nologin
 
-# removed public keys from every authorized files
-blacklist_public_keys: []
+# COMPLETE EXAMPLE (all options except name and enabled/state are optional)
+# users:
+#   - name: alice                       # Required: Unix login name
+#     enabled: true                     # Legacy: true=present, false=absent
+#     state: present                    # Optional, overrides enabled
+#                                       # present / absent / locked / ignore
+#
+#     # Host selection (OR). At least one match is needed.
+#     all_hosts: false                  # Optional; explicit opt-in for all hosts
+#     ansible_groups: [servers]         # Optional: Ansible inventory groups
+#     servers_fqdn: [server.example.org] # Optional: machine FQDNs
+#     hosts: [ca, fr]                    # Optional: inventory hostnames
+#
+#     # Unix account and groups
+#     uid: 1500                          # Optional; changing IDs can affect ownership
+#     gid: 1500                          # Optional: manages primary group's GID
+#     group: alice                       # Optional: primary group; defaults to name if gid set
+#     groups: [backup, media]            # Optional: supplementary Unix groups
+#     append_groups: true                # Optional; true preserves existing memberships
+#                                        # false replaces with available groups (even if empty)
+#     shell: /bin/bash                   # Optional; defaults to users_default_shell
+#     system: false                      # Optional; creation only
+#     home: /home/alice                  # Optional; defaults to OS policy
+#     create_home: true                  # Optional; defaults to true (false for system accounts)
+#     move_home: false                   # Optional; move existing home when path changes
+#     remove_home: false                 # Optional; only for absent state, destructive
+#
+#     # Sudo (only role-owned /etc/sudoers.d/ansible-users-<name>)
+#     sudo: true                         # Optional; omitted preserves existing rule
+#     sudo_nopasswd: false               # Optional; requires sudo: true
+#
+#     # SSH keys: exact managed authorized_keys contents
+#     sshKeyGroup: personal/            # Optional: relative directory prefix
+#     ssh_key_groups: [personal, backup] # Optional: reusable key lists
+#     authorized_keys:                   # Optional; see username convention below
+#       - desktop.pub                    # Filename relative to ssh_key/ + prefix
+#       - key: automation.pub            # Optional per-key options (raw OpenSSH syntax)
+#         options:
+#           - 'from="192.168.1.0/24"'
+#           - restrict
+#     # authorized_keys: []              # No individual keys; groups still apply
+#     # For normal accounts with neither individual keys nor nonempty key groups,
+#     # omitted authorized_keys optionally loads <username>.pub if it exists.
+#     # If no key is resolved, existing managed SSH keys are removed.
+#
+# users_groups:                          # Optional groups to create on this host
+#   - name: backup                       # Required
+#     gid: 1600                          # Optional
+#     system: false                      # Optional, creation only
+#   - name: media
+#
+# users_ssh_key_groups:                   # Optional named lists; same syntax as authorized_keys
+#   personal:
+#     - fixe.pub
+#     - portable.pub
+#   backup:
+#     - key: backup.pub
+#       options: [restrict]
+#
+# users_protected_accounts: [root, nobody, ansible] # Optional additional protection
+# root and nobody are always protected from lock/delete.
+# The role assumes a direct root connection; no internal privilege escalation.
+# Provide final inventory variables; this role does not merge host-specific overrides.
+# Account passwords are not managed.
+# Unlisted users and users not matching this host are untouched.

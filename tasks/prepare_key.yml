@@ -1,0 +1,69 @@
+---
+- name: Validate public key entry
+  assert:
+    that:
+      - users_key_entry is string or users_key_entry is mapping
+      - users_key_name is string and users_key_name | length > 0
+      - users_key_options is sequence and users_key_options is not string and users_key_options is not mapping
+      - users_key_name is not search('(^/|(^|/)\\.\\.(/|$)|[\\r\\n])')
+    fail_msg: "Expected a public key filename or {key: filename, options: [option]}"
+  vars:
+    users_key_name: "{{ users_key_entry.key | default('') if users_key_entry is mapping else users_key_entry }}"
+    users_key_options: "{{ users_key_entry.options | default([]) if users_key_entry is mapping else [] }}"
+
+- name: Validate per-key OpenSSH options
+  assert:
+    that:
+      - item is string and item | length > 0 and item is not search('[\\r\\n]')
+  loop: "{{ users_key_entry.options | default([]) if users_key_entry is mapping else [] }}"
+
+- name: Read public key file
+  set_fact:
+    users_raw_key_lines: >-
+      {{
+        lookup('file', users_key_path).splitlines()
+        | map('trim')
+        | reject('match', '^(#|$)')
+        | list
+      }}
+  vars:
+    users_key_name: "{{ users_key_entry.key if users_key_entry is mapping else users_key_entry }}"
+    users_key_path: "ssh_key/{{ user.sshKeyGroup | default('', true) }}{{ users_key_name }}"
+
+- name: Reject empty key files
+  assert:
+    that: users_raw_key_lines | length > 0
+    fail_msg: "Empty public key file for {{ user.name }}; refusing exclusive synchronization"
+
+- name: Check raw public key line format
+  assert:
+    that:
+      - item is match('^(ssh-|ecdsa-|sk-)[^\\s]+[ \\t]+[A-Za-z0-9+/]+={0,2}([ \\t]+.*)?$')
+    fail_msg: "Expected a raw OpenSSH public key line without options"
+  loop: "{{ users_raw_key_lines }}"
+  loop_control:
+    label: "public key"
+
+# Verify actual key material on the controller before any remote account changes.
+- name: Validate public key with OpenSSH
+  command:
+    argv: [ssh-keygen, -l, -f, '-']
+    stdin: "{{ item }}"
+  delegate_to: localhost
+  check_mode: false
+  changed_when: false
+  loop: "{{ users_raw_key_lines }}"
+  loop_control:
+    label: "public key"
+
+- name: Add unique complete authorized key lines
+  set_fact:
+    users_key_contents: "{{ users_key_contents + [users_complete_key] }}"
+    users_key_identities: "{{ users_key_identities + [item.split()[1]] }}"
+  vars:
+    users_options: "{{ users_key_entry.options | default([]) if users_key_entry is mapping else [] }}"
+    users_complete_key: "{{ ((users_options | join(',')) ~ ' ' if users_options | length > 0 else '') ~ item }}"
+  loop: "{{ users_raw_key_lines }}"
+  loop_control:
+    label: "public key"
+  when: users_complete_key not in users_key_contents

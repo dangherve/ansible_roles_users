@@ -1,0 +1,24 @@
+---
+- name: Validate host selectors and state
+  assert:
+    that:
+      - user.enabled is not defined or user.enabled is boolean
+      - user.state is defined or user.enabled is defined
+      - user.state | default('present') in ['present', 'absent', 'locked', 'ignore']
+      - user.all_hosts is not defined or user.all_hosts is boolean
+      - user.ansible_groups | default([]) is sequence and user.ansible_groups | default([]) is not string and user.ansible_groups | default([]) is not mapping
+      - user.servers_fqdn | default([]) is sequence and user.servers_fqdn | default([]) is not string and user.servers_fqdn | default([]) is not mapping
+      - user.hosts | default([]) is sequence and user.hosts | default([]) is not string and user.hosts | default([]) is not mapping
+    fail_msg: "Invalid state or host selectors for {{ user.name }}"
+
+- name: Prepare selected account
+  include_tasks: prepare_selected.yml
+  vars:
+    users_state: "{{ user.state | default('present' if (user.enabled | default(false) | bool) else 'absent') }}"
+  when:
+    - users_state != 'ignore'
+    - >-
+      (user.all_hosts | default(false) | bool)
+      or (inventory_hostname in (user.hosts | default([])))
+      or ((ansible_fqdn | default(ansible_facts.fqdn | default(''))) in (user.servers_fqdn | default([])))
+      or (user.ansible_groups | default([]) | intersect(group_names) | length > 0)

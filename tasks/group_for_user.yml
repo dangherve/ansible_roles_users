@@ -1,0 +1,23 @@
+---
+- name: Validate primary group GID consistency
+  assert:
+    that:
+      - user.gid is not defined or users_group_previous.gid is not defined or user.gid == users_group_previous.gid
+    fail_msg: "Conflicting GIDs for group {{ users_primary_group }}"
+  vars:
+    users_primary_group: "{{ user.group | default(user.name) }}"
+    users_group_previous: "{{ users_group_plan.get(users_primary_group, {}) }}"
+
+- name: Record primary group
+  set_fact:
+    users_group_plan: "{{ users_group_plan | combine({users_primary_group: users_primary_group_config}) }}"
+  vars:
+    users_primary_group: "{{ user.group | default(user.name) }}"
+    users_group_previous: "{{ users_group_plan.get(users_primary_group, {}) }}"
+    users_primary_group_defaults:
+      name: "{{ users_primary_group }}"
+      system: "{{ user.system | default(false) }}"
+    users_primary_group_config: >-
+      {{ users_primary_group_defaults
+         | combine(users_group_previous)
+         | combine({'gid': user.gid} if user.gid is defined else {}) }}

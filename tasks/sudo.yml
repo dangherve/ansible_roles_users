@@ -1,0 +1,19 @@
+---
+# Never edit /etc/sudoers or unrelated sudoers.d rules.
+- name: Install validated role-owned sudo rule
+  copy:
+    dest: "/etc/sudoers.d/ansible-users-{{ user.name }}"
+    content: "{{ user.name }} ALL=(ALL:ALL) {{ 'NOPASSWD: ' if (user.sudo_nopasswd | default(false)) else 'PASSWD: ' }}ALL\n"
+    owner: root
+    group: root
+    mode: '0440'
+    validate: '/usr/sbin/visudo -cf %s'
+  when:
+    - user._state == 'present'
+    - user.sudo | default(false)
+
+- name: Remove role-owned sudo rule
+  file:
+    path: "/etc/sudoers.d/ansible-users-{{ user.name }}"
+    state: absent
+  when: user._state != 'present' or not (user.sudo | default(false))

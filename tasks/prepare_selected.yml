@@ -1,0 +1,80 @@
+---
+- name: Validate selected account options
+  assert:
+    that:
+      - user.uid is not defined or (user.uid is integer and user.uid > 0)
+      - user.gid is not defined or (user.gid is integer and user.gid >= 0)
+      - user.group is not defined or (user.group is string and user.group is match('^[A-Za-z_][A-Za-z0-9_-]*$'))
+      - user.groups | default([]) is sequence and user.groups | default([]) is not string and user.groups | default([]) is not mapping
+      - user.home is not defined or (user.home is string and user.home.startswith('/') and user.home not in ['/', '/root', '/home', '/etc', '/var', '/usr', '/tmp'] and user.home is not search('(^|/)\\.\\.(/|$)'))
+      - user.home | default('') != '/nonexistent' or (user.system | default(false))
+      - user.shell is not defined or (user.shell is string and user.shell.startswith('/'))
+      - user.sshKeyGroup | default('', true) is string
+      - user.sshKeyGroup | default('', true) is not search('(^/|(^|/)\\.\\.(/|$)|[\\r\\n])')
+      - not (user.sudo_nopasswd | default(false)) or (user.sudo | default(false))
+      - not (user.move_home | default(false)) or user.home is defined
+      - user.authorized_keys is not defined or (user.authorized_keys is sequence and user.authorized_keys is not string and user.authorized_keys is not mapping)
+      - user.ssh_key_groups | default([]) is sequence and user.ssh_key_groups | default([]) is not string and user.ssh_key_groups | default([]) is not mapping
+      - user.ssh_key_groups | default([]) | difference(users_ssh_key_groups.keys() | list) | length == 0
+    fail_msg: "Invalid configuration for {{ user.name }}"
+
+- name: Validate optional boolean account settings
+  assert:
+    that:
+      - user[item] is not defined or user[item] is boolean
+    fail_msg: "{{ user.name }}.{{ item }} must be true or false"
+  loop: [append_groups, system, create_home, move_home, remove_home, sudo, sudo_nopasswd]
+
+- name: Validate supplementary group names
+  assert:
+    that:
+      - item is string and item is match('^[A-Za-z_][A-Za-z0-9_-]*$')
+  loop: "{{ user.groups | default([]) }}"
+
+# Determine skip_user eligibility before loading keys or planning changes.
+# Include declared groups and this user's explicitly managed primary group.
+- name: Find unavailable supplementary groups for this account
+  set_fact:
+    users_unavailable_groups: "{{ user.groups | default([]) | difference(users_known_groups) | sort }}"
+  vars:
+    users_known_groups: >-
+      {{ (users_initial_groups.ansible_facts.getent_group.keys() | list)
+         + (users_groups | map(attribute='name') | list)
+         + users_own_primary_group }}
+    users_own_primary_group: >-
+      {{ [user.group | default(user.name)]
+         if (user.group is defined or user.gid is defined) else [] }}
+
+- name: Report account skipped because of missing groups
+  debug:
+    msg: "{{ user.name }}: leaving account untouched; missing groups {{ users_unavailable_groups | join(', ') }}"
+  when: users_skip_account
+  vars:
+    users_skip_account: >-
+      {{ users_state == 'present'
+         and users_missing_group_policy == 'skip_user'
+         and users_unavailable_groups | length > 0 }}
+
+- name: Prepare account unless its missing-group policy skips it
+  when: >-
+    users_state != 'present'
+    or users_missing_group_policy != 'skip_user'
+    or users_unavailable_groups | length == 0
+  block:
+    - name: Initialize resolved SSH keys
+      set_fact:
+        users_key_entries: []
+        users_key_contents: []
+        users_key_identities: []
+
+    - name: Resolve SSH keys for active account
+      include_tasks: prepare_keys.yml
+      when: users_state == 'present'
+
+    - name: Save prepared account
+      set_fact:
+        users_plan: "{{ users_plan + [user | combine(users_prepared_fields)] }}"
+      vars:
+        users_prepared_fields:
+          _state: "{{ users_state }}"
+          _keys: "{{ users_key_contents }}"

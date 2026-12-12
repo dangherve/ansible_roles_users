@@ -1,0 +1,41 @@
+---
+- hosts: localhost
+  gather_facts: true
+  vars:
+    users_missing_group_policy: skip_group
+    users_groups:
+      - name: ar_users_drygroup
+    users:
+      - name: ar_users_dry
+        enabled: true
+        all_hosts: true
+        groups: [ar_users_drygroup]
+        authorized_keys: [desktop.pub]
+  roles:
+    - ansible_roles_users
+
+- hosts: localhost
+  gather_facts: true
+  vars:
+    users_missing_group_policy: add_group
+    users:
+      - name: ar_users_dry_add
+        state: present
+        all_hosts: true
+        groups: [ar_users_dry_add_group]
+        authorized_keys: []
+  roles:
+    - ansible_roles_users
+
+- hosts: localhost
+  gather_facts: true
+  vars:
+    users_missing_group_policy: skip_user
+    users:
+      - name: ar_users_dry_skip
+        state: present
+        all_hosts: true
+        groups: [ar_users_dry_skip_group]
+        authorized_keys: [missing.pub]
+  roles:
+    - ansible_roles_users

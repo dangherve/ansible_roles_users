@@ -1,0 +1,11 @@
+---
+- hosts: localhost
+  gather_facts: true
+  vars:
+    users:
+      - name: ar_users_invalid
+        enabled: true
+        all_hosts: true
+        authorized_keys: ["{{ test_bad_key | default('missing.pub') }}"]
+  roles:
+    - ansible_roles_users

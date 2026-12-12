@@ -1,0 +1,11 @@
+---
+- name: Read Unix account information
+  getent:
+    database: passwd
+    key: "{{ user.name }}"
+    fail_key: false
+  register: users_account_info
+
+- name: Save account information
+  set_fact:
+    users_account: "{{ users_account_info.ansible_facts.getent_passwd[user.name] | default([], true) }}"
