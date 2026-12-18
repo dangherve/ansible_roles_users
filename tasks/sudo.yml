@@ -3,17 +3,18 @@
 - name: Install validated role-owned sudo rule
   copy:
     dest: "/etc/sudoers.d/ansible-users-{{ user.name }}"
-    content: "{{ user.name }} ALL=(ALL:ALL) {{ 'NOPASSWD: ' if (user.sudo_nopasswd | default(false)) else 'PASSWD: ' }}ALL\n"
+    content: |
+      {{ user._sudo_rule }}
     owner: root
     group: root
     mode: '0440'
     validate: '/usr/sbin/visudo -cf %s'
   when:
     - user._state == 'present'
-    - user.sudo | default(false)
+    - user._sudo == 'allow'
 
 - name: Remove role-owned sudo rule
   file:
     path: "/etc/sudoers.d/ansible-users-{{ user.name }}"
     state: absent
-  when: user._state != 'present' or not (user.sudo | default(false))
+  when: user._state != 'present' or user._sudo == 'deny'

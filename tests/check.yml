@@ -7,7 +7,7 @@
       - name: ar_users_drygroup
     users:
       - name: ar_users_dry
-        enabled: true
+        state: present
         all_hosts: true
         groups: [ar_users_drygroup]
         authorized_keys: [desktop.pub]

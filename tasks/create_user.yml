@@ -1,10 +1,3 @@
----
-# Read groups after explicitly managed groups have been created.
-- name: Read existing Unix groups
-  getent:
-    database: group
-  register: users_existing_groups
-
 - name: Select available supplementary groups
   set_fact:
     users_effective_groups: "{{ user.groups | default([]) | select('in', users_available_groups) | unique(case_sensitive=true) | list }}"
@@ -24,6 +17,11 @@
 - name: Report missing supplementary groups
   debug:
     msg: "{{ user.name }}: skipping unavailable supplementary groups {{ users_skipped_groups | join(', ') }}"
+  when: users_skipped_groups | length > 0
+
+- name: Record unavailable supplementary groups for summary
+  set_fact:
+    users_summary_missing_groups: "{{ users_summary_missing_groups + users_skipped_groups }}"
   when: users_skipped_groups | length > 0
 
 # A dry run cannot create a group; skip dependent operations only for
@@ -46,15 +44,15 @@
     group: "{{ user.group | default(user.name if user.gid is defined else omit) }}"
     groups: "{{ users_effective_groups if users_manage_memberships else omit }}"
     append: "{{ (user.append_groups | default(true)) if users_manage_memberships else omit }}"
-    shell: "{{ user.shell | default(users_locked_shell if (user.system | default(false)) else users_default_shell) }}"
+    shell: "{{ user._shell }}"
     system: "{{ user.system | default(omit) }}"
     home: "{{ user.home | default(omit) }}"
     create_home: "{{ user.create_home | default(not (user.system | default(false))) }}"
     move_home: "{{ user.move_home | default(false) }}"
     # Password management is intentionally omitted; existing hashes are preserved.
-    # Explicit state: present re-enables an expired/locked account. Legacy enabled
-    # leaves existing expiry settings alone to preserve the former behaviour.
-    expires: "{{ -1 if user.state is defined else omit }}"
+    # Present restores normal account expiry unless an explicit date is configured.
+    expires: "{{ user._expires }}"
+    comment: "{{ user.comment | default(omit) }}"
   vars:
     # In append mode an empty effective list means no membership changes.
     # In replacement mode an empty list intentionally clears memberships.
@@ -82,4 +80,4 @@
 
 - name: Configure role-managed sudo rule
   include_tasks: sudo.yml
-  when: user.sudo is defined
+  when: user._sudo != 'ignore'

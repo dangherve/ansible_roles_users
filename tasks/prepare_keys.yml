@@ -8,37 +8,14 @@
   set_fact:
     users_key_entries: "{{ users_key_entries + (user.authorized_keys | default([])) }}"
 
-- name: Debug automatic public key lookup
-  debug:
-    msg:
-      username: "{{ user.name }}"
-      authorized_keys: "{{ user.authorized_keys | default('undefined') }}"
-      ssh_key_groups: "{{ user.ssh_key_groups | default([]) }}"
-      system: "{{ user.system | default(false) }}"
-      path: "{{ users_username_key_path }}"
-      found: "{{ query('first_found', users_username_key_path, skip=true) }}"
-      search_paths: "{{ ansible_search_path }}"
-  vars:
-    users_username_key_path: "ssh_key/{{ user.sshKeyGroup | default('', true) }}{{ user.name }}.pub"
-
-
-# Optional convention for normal accounts without an explicit key source.
-# Missing files are harmless; existing files go through the usual key validation.
-- name: Add optional username public key
-  set_fact:
-    users_key_entries: "{{ users_key_entries + [users_username_key] }}"
-  vars:
-    users_username_key: "{{ user.name }}.pub"
-    users_username_key_path: "ssh_key/{{ user.sshKeyGroup | default('', true) }}{{ users_username_key }}"
+# Optional username convention: only absence is ignored. Controller stat
+# distinguishes a missing file from permission and other filesystem errors.
+- name: Discover optional username public key
+  include_tasks: prepare_username_key.yml
   when:
     - user.authorized_keys is not defined
     - user.ssh_key_groups | default([]) | length == 0
     - not (user.system | default(false))
-    - query('file', users_username_key_path, errors='ignore') | length > 0
-
-- name: KEY
-  debug:
-    msg: "{{ users_key_entries }}"
 
 - name: Load each public key
   include_tasks: prepare_key.yml

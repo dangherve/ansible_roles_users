@@ -9,9 +9,11 @@
       - user.home is not defined or (user.home is string and user.home.startswith('/') and user.home not in ['/', '/root', '/home', '/etc', '/var', '/usr', '/tmp'] and user.home is not search('(^|/)\\.\\.(/|$)'))
       - user.home | default('') != '/nonexistent' or (user.system | default(false))
       - user.shell is not defined or (user.shell is string and user.shell.startswith('/'))
+      - user.comment is not defined or (user.comment is string and user.comment is not search('[\\r\\n:]'))
+      - user.expires is not defined or (user.expires is string and user.expires is match('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') and user.expires >= '1970-01-02')
+      - user.sudo_commands is not defined or (user.sudo_commands is sequence and user.sudo_commands is not string and user.sudo_commands is not mapping and user.sudo_commands | length > 0)
       - user.sshKeyGroup | default('', true) is string
       - user.sshKeyGroup | default('', true) is not search('(^/|(^|/)\\.\\.(/|$)|[\\r\\n])')
-      - not (user.sudo_nopasswd | default(false)) or (user.sudo | default(false))
       - not (user.move_home | default(false)) or user.home is defined
       - user.authorized_keys is not defined or (user.authorized_keys is sequence and user.authorized_keys is not string and user.authorized_keys is not mapping)
       - user.ssh_key_groups | default([]) is sequence and user.ssh_key_groups | default([]) is not string and user.ssh_key_groups | default([]) is not mapping
@@ -55,20 +57,61 @@
          and users_missing_group_policy == 'skip_user'
          and users_unavailable_groups | length > 0 }}
 
+- name: Record account skipped because of missing groups
+  set_fact:
+    users_skipped_accounts: "{{ users_skipped_accounts + [user.name] }}"
+    users_summary_missing_groups: "{{ users_summary_missing_groups + users_unavailable_groups }}"
+  when:
+    - users_state == 'present'
+    - users_missing_group_policy == 'skip_user'
+    - users_unavailable_groups | length > 0
+
 - name: Prepare account unless its missing-group policy skips it
   when: >-
     users_state != 'present'
     or users_missing_group_policy != 'skip_user'
     or users_unavailable_groups | length == 0
+  vars:
+    users_resolved_sudo: >-
+      {{ (('allow' if user.sudo else 'deny') if user.sudo is defined else users_sudo_policy)
+         if users_state == 'present' else 'deny' }}
   block:
     - name: Initialize resolved SSH keys
       set_fact:
         users_key_entries: []
         users_key_contents: []
         users_key_identities: []
+        users_optional_key_path: ""
+        users_sudo_command_lines: []
 
     - name: Resolve SSH keys for active account
       include_tasks: prepare_keys.yml
+      when: users_state == 'present'
+
+    - name: Validate and resolve sudo policy
+      assert:
+        that:
+          - not (user.sudo_nopasswd | default(false)) or users_resolved_sudo == 'allow'
+          - user.sudo_commands is not defined or users_resolved_sudo == 'allow'
+        fail_msg: "{{ user.name }}: sudo options require an effective allow policy"
+      when: users_state == 'present'
+
+    - name: Validate sudo command entries
+      assert:
+        that:
+          - item is string
+          - item is match('^/[A-Za-z0-9_./+-]+( [A-Za-z0-9_./+-]+)*$')
+          - item is not search('(^|/)\\.\\.(/|$)')
+          - not item.split(' ')[0].endswith('/')
+        fail_msg: "{{ user.name }}: sudo commands must be absolute paths with optional literal arguments"
+      loop: "{{ user.sudo_commands | default([]) }}"
+      when: users_state == 'present'
+
+    - name: Prepare exact sudo command entries
+      set_fact:
+        users_sudo_command_lines: >-
+          {{ users_sudo_command_lines + [item ~ (' ""' if ' ' not in item else '')] }}
+      loop: "{{ user.sudo_commands | default([]) }}"
       when: users_state == 'present'
 
     - name: Save prepared account
@@ -78,3 +121,14 @@
         users_prepared_fields:
           _state: "{{ users_state }}"
           _keys: "{{ users_key_contents }}"
+          _sudo: "{{ users_resolved_sudo }}"
+          _shell: >-
+            {{ (user.shell | default(users_locked_shell if (user.system | default(false)) else users_default_shell))
+               if users_state == 'present' else (users_locked_shell if users_state == 'locked' else '') }}
+          _expires: >-
+            {{ ((user.expires | to_datetime('%Y-%m-%d')) - ('1970-01-01' | to_datetime('%Y-%m-%d'))).total_seconds() | int
+               if user.expires is defined and users_state == 'present' else -1 }}
+          _sudo_rule: >-
+            {{ user.name ~ ' ALL=(ALL:ALL) ' ~ ('NOPASSWD: ' if (user.sudo_nopasswd | default(false)) else 'PASSWD: ')
+               ~ (users_sudo_command_lines | join(', ') if user.sudo_commands is defined else 'ALL')
+               if users_resolved_sudo == 'allow' else '' }}

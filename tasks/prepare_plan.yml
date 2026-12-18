@@ -1,0 +1,41 @@
+---
+# Snapshots are taken once before preparing selected accounts.
+- name: Read existing Unix groups
+  getent:
+    database: group
+  register: users_initial_groups
+
+- name: Read existing Unix accounts
+  getent:
+    database: passwd
+  register: users_initial_accounts
+
+- name: Read local Unix accounts
+  getent:
+    database: passwd
+    service: files
+  register: users_local_accounts
+
+- name: Read local Unix groups
+  getent:
+    database: group
+    service: files
+  register: users_local_groups
+
+- name: Initialize account plan
+  set_fact:
+    users_plan: []
+    users_skipped_accounts: []
+    users_summary_missing_groups: []
+
+- name: Prepare each configured user
+  include_tasks: prepare.yml
+  loop: "{{ users }}"
+  loop_control:
+    loop_var: users_definition
+    label: "{{ users_definition.name }}"
+  vars:
+    user: "{{ users_account_defaults | combine(users_definition) }}"
+
+- name: Prepare group plan
+  import_tasks: groups.yml

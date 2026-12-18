@@ -1,0 +1,49 @@
+---
+- name: Check optional username key candidates on the controller
+  stat:
+    path: "{{ item }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  delegate_to: localhost
+  vars:
+    users_username_key: "ssh_key/{{ user.sshKeyGroup | default('', true) }}{{ user.name }}.pub"
+    users_key_search_paths: "{{ (ansible_search_path + [playbook_dir]) | unique(case_sensitive=true) | list }}"
+    users_key_candidates: >-
+      {{ users_key_search_paths
+         | product(['files/' ~ users_username_key, users_username_key])
+         | map('join', '/') | unique(case_sensitive=true) | list }}
+  loop: "{{ users_key_candidates }}"
+  register: users_username_key_checks
+
+- name: Select first existing username public key
+  set_fact:
+    users_optional_key_path: >-
+      {{ users_username_key_checks.results
+         | selectattr('stat.exists', 'equalto', true)
+         | map(attribute='item') | first | default('') }}
+
+- name: Verify selected username key is a readable regular file
+  stat:
+    path: "{{ users_optional_key_path }}"
+    follow: true
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  delegate_to: localhost
+  register: users_username_key_file
+  when: users_optional_key_path | length > 0
+
+- name: Reject unreadable or invalid username key files
+  assert:
+    that:
+      - users_username_key_file.stat.isreg | default(false)
+      - users_username_key_file.stat.readable | default(false)
+    fail_msg: "{{ user.name }}: cannot read optional public key {{ users_optional_key_path }}"
+  when: users_optional_key_path | length > 0
+
+- name: Add optional username public key
+  set_fact:
+    users_key_entries: "{{ users_key_entries + [user.name ~ '.pub'] }}"
+  when: users_optional_key_path | length > 0

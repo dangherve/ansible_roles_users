@@ -12,6 +12,7 @@
         that:
           - ansible_facts.getent_passwd.ar_users_test[1] | int == 28100
           - ansible_facts.getent_passwd.ar_users_test[2] | int == 28100
+          - ansible_facts.getent_passwd.ar_users_test[3] == 'Integration test account'
           - ansible_facts.getent_passwd.ar_users_test[4] == '/tmp/ar_users_test'
           - ansible_facts.getent_passwd.ar_users_service[5] == '/usr/sbin/nologin'
           - ansible_facts.getent_passwd.ar_users_legacy is defined
@@ -20,19 +21,27 @@
           - ansible_facts.getent_passwd.ar_users_group_skip is not defined
           - ansible_facts.getent_passwd.ar_users_group_add is defined
           - ansible_facts.getent_passwd.ar_users_group_declared is defined
+    - name: Verify the configured expiration date
+      getent:
+        database: shadow
+        key: ar_users_test
+      no_log: true
+    - assert:
+        that: ansible_facts.getent_shadow.ar_users_test[6] | int == 23741
+      no_log: true
     - name: Verify optional username key is installed when present
       slurp:
         src: /home/ar_users_legacy/.ssh/authorized_keys
       register: test_implicit_keys
     - assert:
-        that: (test_implicit_keys.content | b64decode | trim) == (lookup('file', 'ssh_key/ar_users_legacy.pub') | trim)
+        that: (test_implicit_keys.content | b64decode | trim) == (lookup('file', 'ssh_key/famille/ar_users_legacy.pub') | trim)
     - name: Explicit empty list disables optional username key
       include_role:
         name: ansible_roles_users
       vars:
         users:
           - name: ar_users_legacy
-            enabled: true
+            state: present
             all_hosts: true
             authorized_keys: []
     - stat:
@@ -85,7 +94,10 @@
       register: test_sudo
       changed_when: false
     - assert:
-        that: "'NOPASSWD' in test_sudo.stdout"
+        that:
+          - "'NOPASSWD' in test_sudo.stdout"
+          - "'/usr/bin/id' in test_sudo.stdout"
+          - "'NOPASSWD: ALL' not in test_sudo.stdout"
     - name: Check service home was not created
       stat:
         path: /tmp/ar_users_service
@@ -135,7 +147,7 @@
       vars:
         users:
           - name: ar_users_test
-            enabled: true
+            state: present
             all_hosts: true
             groups: [ar_users_missing_group]
             authorized_keys: [desktop.pub]
@@ -151,7 +163,7 @@
       vars:
         users:
           - name: ar_users_test
-            enabled: true
+            state: present
             all_hosts: true
             groups: [ar_users_missing_group]
             append_groups: false
@@ -180,7 +192,7 @@
       vars:
         users:
           - name: ar_users_test
-            enabled: true
+            state: present
             all_hosts: true
             authorized_keys: [desktop.pub]
             sudo: false
@@ -260,7 +272,7 @@
       vars:
         users:
           - name: ar_users_test
-            enabled: true
+            state: present
             all_hosts: true
             authorized_keys: []
     - stat:
@@ -274,7 +286,7 @@
       vars:
         users:
           - name: ar_users_test
-            enabled: true
+            state: present
             all_hosts: true
             authorized_keys: [desktop.pub]
     - name: Omitted keys with no optional username file remove the managed key file
@@ -283,7 +295,7 @@
       vars:
         users:
           - name: ar_users_test
-            enabled: true
+            state: present
             all_hosts: true
     - stat:
         path: /tmp/ar_users_test/.ssh/authorized_keys
@@ -303,7 +315,7 @@
         users_missing_group_policy: skip_user
         users:
           - name: ar_users_test
-            enabled: false
+            state: absent
             all_hosts: true
             groups: [ar_users_skip_missing]
           - name: ar_users_legacy

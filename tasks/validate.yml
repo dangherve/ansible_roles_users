@@ -19,6 +19,15 @@
       - users_groups is sequence and users_groups is not string and users_groups is not mapping
       - users_ssh_key_groups is mapping
       - users_missing_group_policy in ['skip_group', 'skip_user', 'add_group']
+      - users_sudo_policy in ['ignore', 'allow', 'deny']
+      - users_allow_id_changes is boolean
+      - users_show_summary is boolean
+      - users_account_defaults is mapping
+      - users_account_defaults.keys() | difference(['shell', 'create_home', 'append_groups', 'remove_home']) | length == 0
+      - users_account_defaults.shell is not defined or (users_account_defaults.shell is string and users_account_defaults.shell.startswith('/'))
+      - users_account_defaults.create_home is not defined or users_account_defaults.create_home is boolean
+      - users_account_defaults.append_groups is not defined or users_account_defaults.append_groups is boolean
+      - users_account_defaults.remove_home is not defined or users_account_defaults.remove_home is boolean
       - users_protected_accounts is sequence and users_protected_accounts is not string and users_protected_accounts is not mapping
       - users_default_shell is string and users_default_shell.startswith('/')
       - users_locked_shell is string and users_locked_shell.startswith('/')
@@ -33,6 +42,49 @@
   loop_control:
     label: "{{ item.name | default('invalid user') }}"
 
+- name: Reject root account definitions
+  assert:
+    that: item.name != 'root'
+    fail_msg: "Root is not managed by this role; remove the root definition."
+  loop: "{{ users }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Reject unknown account options
+  assert:
+    that: item.keys() | difference(users_allowed_options) | length == 0
+    fail_msg: "{{ item.name }}: unknown account options {{ item.keys() | difference(users_allowed_options) | sort | join(', ') }}"
+  loop: "{{ users }}"
+  loop_control:
+    label: "{{ item.name }}"
+  vars:
+    users_allowed_options:
+      - name
+      - state
+      - all_hosts
+      - ansible_groups
+      - servers_fqdn
+      - hosts
+      - uid
+      - gid
+      - group
+      - groups
+      - append_groups
+      - system
+      - shell
+      - home
+      - create_home
+      - move_home
+      - remove_home
+      - comment
+      - expires
+      - sudo
+      - sudo_nopasswd
+      - sudo_commands
+      - sshKeyGroup
+      - ssh_key_groups
+      - authorized_keys
+
 - name: Reject duplicate user definitions
   assert:
     that:
@@ -45,6 +97,7 @@
       - item.name is defined and item.name is string and item.name is match('^[A-Za-z_][A-Za-z0-9_-]*$')
       - item.gid is not defined or (item.gid is integer and item.gid >= 0)
       - item.system is not defined or item.system is boolean
+      - item.keys() | difference(['name', 'gid', 'system']) | length == 0
     fail_msg: "Invalid Unix group definition"
   loop: "{{ users_groups }}"
   loop_control:

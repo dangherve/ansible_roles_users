@@ -1,0 +1,134 @@
+---
+- name: Protect essential accounts
+  assert:
+    that:
+      - user.name not in (['nobody'] + users_protected_accounts) or user._state == 'present'
+      - users_existing_account | length == 0 or users_existing_account[1] | int != 0
+      - user.name not in users_initial_accounts.ansible_facts.getent_passwd or user.name in users_local_accounts.ansible_facts.getent_passwd
+    fail_msg: "Refusing to manage {{ user.name }}: protected account, UID 0 or non-local identity"
+  loop: "{{ users_plan }}"
+  loop_control:
+    loop_var: user
+    label: "{{ user.name }}"
+  vars:
+    users_existing_account: "{{ users_initial_accounts.ansible_facts.getent_passwd.get(user.name, []) }}"
+
+- name: Reject duplicate configured group IDs
+  assert:
+    that:
+      - users_planned_gids | length == (users_planned_gids | unique | list | length)
+    fail_msg: "Different managed groups cannot have the same GID"
+  vars:
+    users_planned_gids: "{{ users_group_plan.values() | selectattr('gid', 'defined') | map(attribute='gid') | list }}"
+
+- name: Reject duplicate configured user IDs
+  assert:
+    that:
+      - users_planned_uids | length == (users_planned_uids | unique | list | length)
+    fail_msg: "Different managed users cannot have the same UID"
+  vars:
+    users_planned_uids: "{{ users_plan | selectattr('_state', 'equalto', 'present') | selectattr('uid', 'defined') | map(attribute='uid') | list }}"
+
+- name: Reject changes to existing non-local groups
+  assert:
+    that:
+      - item.key not in users_initial_groups.ansible_facts.getent_group or item.key in users_local_groups.ansible_facts.getent_group
+    fail_msg: "{{ item.key }}: cannot manage a non-local group"
+  loop: "{{ users_group_plan | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Validate requested user IDs against the system
+  assert:
+    that:
+      - users_uid_conflicts | length == 0
+      - users_allow_id_changes or users_existing_account | length == 0 or (users_existing_account[1] | int == user.uid)
+    fail_msg: "{{ user.name }}: UID {{ user.uid }} conflicts with another account or an existing UID change is disabled"
+  loop: "{{ users_plan | selectattr('_state', 'equalto', 'present') | selectattr('uid', 'defined') | list }}"
+  loop_control:
+    loop_var: user
+    label: "{{ user.name }}"
+  vars:
+    users_existing_account: "{{ users_initial_accounts.ansible_facts.getent_passwd.get(user.name, []) }}"
+    users_uid_conflicts: >-
+      {{ users_initial_accounts.ansible_facts.getent_passwd | dict2items
+         | rejectattr('key', 'equalto', user.name)
+         | selectattr('value.1', 'equalto', user.uid | string) | list }}
+
+- name: Validate requested group IDs against the system
+  assert:
+    that:
+      - users_gid_conflicts | length == 0
+      - users_allow_id_changes or users_existing_group | length == 0 or (users_existing_group[1] | int == item.value.gid)
+    fail_msg: "{{ item.key }}: GID {{ item.value.gid }} conflicts with another group or an existing GID change is disabled"
+  loop: "{{ users_group_plan | dict2items | selectattr('value.gid', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.key }}"
+  vars:
+    users_existing_group: "{{ users_initial_groups.ansible_facts.getent_group.get(item.key, []) }}"
+    users_gid_conflicts: >-
+      {{ users_initial_groups.ansible_facts.getent_group | dict2items
+         | rejectattr('key', 'equalto', item.key)
+         | selectattr('value.1', 'equalto', item.value.gid | string) | list }}
+
+- name: Check available account shells before applying changes
+  stat:
+    path: "{{ item }}"
+    follow: true
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  loop: "{{ users_shells | unique(case_sensitive=true) | list }}"
+  vars:
+    users_shells: >-
+      {{ users_plan | selectattr('_state', 'equalto', 'present') | map(attribute='_shell') | list
+         + ([users_locked_shell] if users_plan | selectattr('_state', 'equalto', 'locked') | list | length > 0 else []) }}
+  register: users_shell_checks
+
+- name: Require existing executable shells
+  assert:
+    that:
+      - item.stat.isreg | default(false)
+      - item.stat.executable | default(false)
+    fail_msg: "Requested shell {{ item.item }} is missing or not executable"
+  loop: "{{ users_shell_checks.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Validate home directories scheduled for removal
+  include_tasks: validate_home_removal.yml
+  loop: "{{ users_plan | selectattr('_state', 'equalto', 'absent') | selectattr('remove_home', 'defined') | selectattr('remove_home', 'equalto', true) | list }}"
+  loop_control:
+    loop_var: user
+    label: "{{ user.name }}"
+  vars:
+    users_account: "{{ users_initial_accounts.ansible_facts.getent_passwd.get(user.name, []) }}"
+
+- name: Determine whether sudo is needed
+  set_fact:
+    users_sudo_accounts: "{{ users_plan | selectattr('_state', 'equalto', 'present') | selectattr('_sudo', 'equalto', 'allow') | list }}"
+
+- name: Check sudo dependencies before applying changes
+  stat:
+    path: "{{ item }}"
+  loop: [/usr/sbin/visudo, /etc/sudoers.d]
+  register: users_sudo_dependencies
+  when: users_sudo_accounts | length > 0
+
+- name: Require sudo and its include directory for requested rules
+  assert:
+    that:
+      - users_sudo_dependencies.results[0].stat.executable | default(false)
+      - users_sudo_dependencies.results[1].stat.isdir | default(false)
+    fail_msg: "Install sudo and configure /etc/sudoers.d before requesting sudo rules."
+  when: users_sudo_accounts | length > 0
+
+- name: Validate requested sudo rules before changing accounts
+  command:
+    argv: [/usr/sbin/visudo, -c, -f, '-']
+    stdin: "{{ item._sudo_rule }}"
+  changed_when: false
+  check_mode: false
+  loop: "{{ users_sudo_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"

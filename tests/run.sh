@@ -16,7 +16,8 @@ for key in desktop backup extra; do
   rm "$work/files/ssh_key/$key"
 done
 # Test the optional username convention and the removed directory fallback.
-cp "$work/files/ssh_key/desktop.pub" "$work/files/ssh_key/ar_users_legacy.pub"
+mkdir -p "$work/files/ssh_key/famille"
+cp "$work/files/ssh_key/desktop.pub" "$work/files/ssh_key/famille/ar_users_legacy.pub"
 mkdir -p "$work/files/public_keys"
 cp "$work/files/ssh_key/desktop.pub" "$work/files/public_keys/fallback-only.pub"
 printf '[role_test]\nlocalhost ansible_connection=local\n' > "$work/inventory.ini"
@@ -45,7 +46,7 @@ if run invalid.yml -e '{"test_bad_key":"malformed.pub"}' >malformed.log 2>&1; th
 grep -q 'Validate public key with OpenSSH' malformed.log
 if getent passwd ar_users_invalid; then echo 'Invalid user was created' >&2; exit 1; fi
 if run protected.yml >protected.log 2>&1; then echo 'Protected account should fail' >&2; exit 1; fi
-grep -q 'Refusing to lock or delete protected account root' protected.log
+grep -q 'Root is not managed by this role' protected.log
 run stable.yml
 run stable.yml | tee stable-second.log
 grep -Eq 'localhost[[:space:]]*:.*changed=0[[:space:]].*failed=0' stable-second.log
