@@ -4,7 +4,7 @@
   vars:
     users:
       - name: ar_users_invalid
-        enabled: true
+        state: present
         all_hosts: true
         authorized_keys: ["{{ test_bad_key | default('missing.pub') }}"]
   roles:

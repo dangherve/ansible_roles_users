@@ -9,17 +9,35 @@ users_ssh_key_groups: {}
 # skip_user:  leave the entire account untouched if any group is unavailable.
 # add_group:  create unavailable supplementary groups with OS-assigned GIDs.
 users_missing_group_policy: skip_group
+# Sudo policy for users without an explicit sudo field:
+# ignore: preserve existing role-owned rules (default).
+# allow: create a role-owned sudo rule; password required by default.
+# deny: remove the role-owned rule, without modifying other sudo rights.
+users_sudo_policy: ignore
+
+# Defaults inherited by all user definitions. Supported fields are:
+# shell, create_home, append_groups, remove_home. Explicit user settings win.
+# Leave empty to keep the normal/system-account defaults listed below.
+users_account_defaults: {}
+
+# Existing UID/GID changes require explicit opt-in. Assigning IDs to new
+# accounts or groups is allowed; conflicts are rejected even with opt-in.
+users_allow_id_changes: false
+
+# Show the selected account actions and skipped accounts/groups at the end.
+users_show_summary: true
+
+# Root is never managed. These additional accounts cannot be locked/deleted.
 users_protected_accounts:
-  - root
   - nobody
+# Shell defaults for normal accounts and system/locked accounts.
 users_default_shell: /bin/bash
 users_locked_shell: /usr/sbin/nologin
 
-# COMPLETE EXAMPLE (all options except name and enabled/state are optional)
+# COMPLETE EXAMPLE (all options except name and state are optional)
 # users:
 #   - name: alice                       # Required: Unix login name
-#     enabled: true                     # Legacy: true=present, false=absent
-#     state: present                    # Optional, overrides enabled
+#     state: present                    # Required
 #                                       # present / absent / locked / ignore
 #
 #     # Host selection (OR). At least one match is needed.
@@ -41,10 +59,15 @@ users_locked_shell: /usr/sbin/nologin
 #     create_home: true                  # Optional; defaults to true (false for system accounts)
 #     move_home: false                   # Optional; move existing home when path changes
 #     remove_home: false                 # Optional; only for absent state, destructive
+#     comment: Backup operator           # Optional; preserves existing comment if omitted
+#     expires: "2027-06-30"              # Optional; no expiry if omitted for present users
 #
 #     # Sudo (only role-owned /etc/sudoers.d/ansible-users-<name>)
-#     sudo: true                         # Optional; omitted preserves existing rule
-#     sudo_nopasswd: false               # Optional; requires sudo: true
+#     sudo: true                         # Optional; overrides users_sudo_policy
+#     sudo_nopasswd: false               # Optional; requires effective allow policy
+#     sudo_commands:                    # Optional; absent permits all commands
+#       - /usr/bin/systemctl status myservice.service
+#       - /usr/bin/systemctl restart myservice.service
 #
 #     # SSH keys: exact managed authorized_keys contents
 #     sshKeyGroup: personal/            # Optional: relative directory prefix
@@ -74,8 +97,8 @@ users_locked_shell: /usr/sbin/nologin
 #     - key: backup.pub
 #       options: [restrict]
 #
-# users_protected_accounts: [root, nobody, ansible] # Optional additional protection
-# root and nobody are always protected from lock/delete.
+# users_protected_accounts: [nobody, ansible] # Optional additional protection
+# Root and other UID 0 accounts are never managed; nobody cannot be locked/deleted.
 # The role assumes a direct root connection; no internal privilege escalation.
 # Provide final inventory variables; this role does not merge host-specific overrides.
 # Account passwords are not managed.

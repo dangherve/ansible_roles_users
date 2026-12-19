@@ -28,7 +28,7 @@
       }}
   vars:
     users_key_name: "{{ users_key_entry.key if users_key_entry is mapping else users_key_entry }}"
-    users_key_path: "ssh_key/{{ user.sshKeyGroup | default('', true) }}{{ users_key_name }}"
+    users_key_path: "{{ users_optional_key_path if users_optional_key_path | length > 0 else ('ssh_key/' ~ (user.sshKeyGroup | default('', true)) ~ users_key_name) }}"
 
 - name: Reject empty key files
   assert:

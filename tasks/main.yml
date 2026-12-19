@@ -2,74 +2,26 @@
 - name: Manage configured Unix accounts
   tags: [users]
   block:
-    - name: Validate top-level configuration
+    - name: Validate inventory configuration
       import_tasks: validate.yml
 
-    # Snapshot the available groups before account preparation. Explicitly
-    # declared groups will be created later, so they count as available too.
-    - name: Read existing Unix groups for account planning
-      getent:
-        database: group
-      register: users_initial_groups
+    - name: Prepare configuration
+      import_tasks: prepare_plan.yml
 
-    - name: Initialize account plan
-      set_fact:
-        users_plan: []
+    - name: Validate prepared configuration
+      import_tasks: validate_plan.yml
 
-    # Resolve and validate all selected users and their key files before changes.
-    - name: Prepare each configured user
-      include_tasks: prepare.yml
-      loop: "{{ users }}"
-      loop_control:
-        loop_var: user
-        label: "{{ user.name }}"
+    - name: Apply configuration
+      import_tasks: apply.yml
 
-    - name: Protect essential accounts
-      assert:
-        that:
-          - user.name not in (['root', 'nobody'] + users_protected_accounts)
-        fail_msg: "Refusing to lock or delete protected account {{ user.name }}"
-      loop: "{{ users_plan }}"
-      loop_control:
-        loop_var: user
-        label: "{{ user.name }}"
-      when: user._state in ['absent', 'locked']
-
-    - name: Determine whether sudo is needed
-      set_fact:
-        users_sudo_requested: >-
-          {{ users_plan
-             | selectattr('_state', 'equalto', 'present')
-             | selectattr('sudo', 'defined')
-             | selectattr('sudo', 'equalto', true)
-             | list | length > 0 }}
-
-    - name: Check sudo dependencies before applying changes
-      stat:
-        path: "{{ item }}"
-      loop: [/usr/sbin/visudo, /etc/sudoers.d]
-      register: users_sudo_dependencies
-      when: users_sudo_requested
-
-    - name: Require sudo and its include directory for requested rules
-      assert:
-        that:
-          - users_sudo_dependencies.results[0].stat.executable | default(false)
-          - users_sudo_dependencies.results[1].stat.isdir | default(false)
-        fail_msg: "Install sudo and configure /etc/sudoers.d before requesting sudo rules."
-      when: users_sudo_requested
-
-    - name: Prepare and validate group plan
-      import_tasks: groups.yml
-
-    - name: Apply account configuration
-      include_tasks: "{{ users_state_tasks[user._state] }}"
-      vars:
-        users_state_tasks:
-          present: create_user.yml
-          absent: drop_user.yml
-          locked: lock_user.yml
-      loop: "{{ users_plan }}"
-      loop_control:
-        loop_var: user
-        label: "{{ user.name }} ({{ user._state }})"
+    - name: Show account management summary
+      debug:
+        msg:
+          present: "{{ users_plan | selectattr('_state', 'equalto', 'present') | map(attribute='name') | list }}"
+          absent: "{{ users_plan | selectattr('_state', 'equalto', 'absent') | map(attribute='name') | list }}"
+          locked: "{{ users_plan | selectattr('_state', 'equalto', 'locked') | map(attribute='name') | list }}"
+          skipped_missing_groups: "{{ users_skipped_accounts }}"
+          not_selected_or_ignored: "{{ users | map(attribute='name') | difference((users_plan | map(attribute='name') | list) + users_skipped_accounts) | sort }}"
+          groups_skipped: "{{ users_summary_missing_groups | unique(case_sensitive=true) | sort }}"
+          check_mode: "{{ ansible_check_mode }}"
+      when: users_show_summary

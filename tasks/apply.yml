@@ -1,0 +1,29 @@
+---
+- name: Ensure managed Unix groups exist
+  group:
+    name: "{{ item.key }}"
+    gid: "{{ item.value.gid | default(omit) }}"
+    system: "{{ item.value.system | default(omit) }}"
+    state: present
+  loop: "{{ users_group_plan | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+# One refresh is enough for all users; shared groups should be declared
+# explicitly rather than depend on a private group created for another user.
+- name: Read Unix groups after group creation
+  getent:
+    database: group
+  register: users_existing_groups
+
+- name: Apply account configuration
+  include_tasks: "{{ users_state_tasks[user._state] }}"
+  vars:
+    users_state_tasks:
+      present: create_user.yml
+      absent: drop_user.yml
+      locked: lock_user.yml
+  loop: "{{ users_plan }}"
+  loop_control:
+    loop_var: user
+    label: "{{ user.name }} ({{ user._state }})"

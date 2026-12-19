@@ -2,9 +2,8 @@
 - name: Validate host selectors and state
   assert:
     that:
-      - user.enabled is not defined or user.enabled is boolean
-      - user.state is defined or user.enabled is defined
-      - user.state | default('present') in ['present', 'absent', 'locked', 'ignore']
+      - user.state is defined
+      - user.state in ['present', 'absent', 'locked', 'ignore']
       - user.all_hosts is not defined or user.all_hosts is boolean
       - user.ansible_groups | default([]) is sequence and user.ansible_groups | default([]) is not string and user.ansible_groups | default([]) is not mapping
       - user.servers_fqdn | default([]) is sequence and user.servers_fqdn | default([]) is not string and user.servers_fqdn | default([]) is not mapping
@@ -14,7 +13,7 @@
 - name: Prepare selected account
   include_tasks: prepare_selected.yml
   vars:
-    users_state: "{{ user.state | default('present' if (user.enabled | default(false) | bool) else 'absent') }}"
+    users_state: "{{ user.state }}"
   when:
     - users_state != 'ignore'
     - >-

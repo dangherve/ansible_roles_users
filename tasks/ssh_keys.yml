@@ -56,14 +56,6 @@
     fail_msg: "Expected an ordinary authorized_keys file for {{ user.name }}"
   when: (users_key_file.stat | default({})).exists | default(false)
 
-
-- name: Debug resolved SSH keys
-  debug:
-    msg:
-      user: "{{ user.name }}"
-      home: "{{ users_account[4] }}"
-      key_count: "{{ user._keys | length }}"
-
 # All key lines (including individual options) in one call: exclusive is not loop-aware.
 - name: Synchronize SSH keys exclusively
   authorized_key:

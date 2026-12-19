@@ -1,0 +1,27 @@
+---
+- name: Validate home before explicit removal
+  assert:
+    that:
+      - users_account[4] not in ['/', '/root', '/home', '/etc', '/var', '/usr', '/tmp', '/nonexistent']
+      - users_account[4].startswith('/')
+    fail_msg: "Refusing to remove an unsafe home directory for {{ user.name }}"
+  when:
+    - users_account | length > 0
+    - user.remove_home | default(false)
+
+- name: Check ownership of home before explicit removal
+  stat:
+    path: "{{ users_account[4] }}"
+    follow: false
+  register: users_remove_home_info
+  when:
+    - users_account | length > 0
+    - user.remove_home | default(false)
+
+- name: Reject unsafe or differently owned home directory
+  assert:
+    that:
+      - users_remove_home_info.stat.isdir | default(false)
+      - users_remove_home_info.stat.uid | int == users_account[1] | int
+    fail_msg: "Refusing to remove a symlink, non-directory or differently owned home"
+  when: (users_remove_home_info.stat | default({})).exists | default(false)

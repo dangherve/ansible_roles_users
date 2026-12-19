@@ -5,6 +5,9 @@
   collections: [ansible.posix]
   vars:
     users_missing_group_policy: skip_group
+    users_account_defaults:
+      append_groups: true
+    users_sudo_policy: allow
     users_groups:
       - name: ar_users_media
         gid: 28101
@@ -22,20 +25,25 @@
         groups: [ar_users_media, ar_users_missing_group]
         append_groups: false
         home: /tmp/ar_users_test
-        sudo: true
+        comment: Integration test account
+        expires: "2035-01-01"
         sudo_nopasswd: true
+        sudo_commands: [/usr/bin/id]
         ssh_key_groups: [personal, backup]
       - name: ar_users_legacy
-        enabled: true
+        state: present
         ansible_groups: [role_test]
+        sshKeyGroup: famille/
+        sudo: false
         groups: [ar_users_missing_group]
       - name: ar_users_service
         state: present
         all_hosts: true
         system: true
+        sudo: false
         home: /tmp/ar_users_service
       - name: ar_users_unmatched
-        enabled: true
+        state: present
         ansible_groups: [not_a_real_group]
       - name: ar_users_ignored
         state: ignore
